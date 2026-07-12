@@ -1,4 +1,4 @@
-FROM  astral/uv:python3.14-bookworm-slim
+FROM astral/uv:python3.14-bookworm-slim
 
 WORKDIR /
 

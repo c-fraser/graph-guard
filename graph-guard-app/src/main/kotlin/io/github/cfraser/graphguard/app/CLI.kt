@@ -37,16 +37,17 @@ import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.inputStream
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import com.github.ajalt.clikt.parameters.types.restrictTo
 import com.github.ajalt.mordant.rendering.TextColors
 import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles
 import com.github.ajalt.mordant.terminal.Terminal
 import io.github.cfraser.graphguard.Server
 import io.github.cfraser.graphguard.Server.Plugin.DSL.plugin
-import io.github.cfraser.graphguard.plugin.Script
 import io.github.cfraser.graphguard.plugin.Validator
 import io.github.cfraser.graphguard.validate.Schema
 import java.net.URI
+import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
@@ -123,56 +124,55 @@ internal class Command : CliktCommand(name = "graph-guard") {
 
   private val verify by VerifyOptions().cooccurring()
 
-  private val output by
-    mutuallyExclusiveOptions<Output>(
-      option("--inspect", help = "Inspect proxied Bolt messages").flag().convert { Inspect },
-      option("--web", help = "Run the web application").int().convert { port ->
-        Web(port, lazy { schema }, lazy { graph }, lazy { verify })
-      },
-    )
+  private val storePath: Path? by
+    option("--store", help = "SQLite database file to persist data to").path(canBeDir = false)
+
+  private val messagesLimit: Int by
+    limitOption("--messages-limit", "Maximum number of messages to retain", default = 4096)
+
+  private val violationsLimit: Int by
+    limitOption("--violations-limit", "Maximum number of violations to retain", default = 1024)
+
+  private val queriesLimit: Int by
+    limitOption("--queries-limit", "Maximum number of queries to retain", default = 2048)
+
+  private val port: Int by
+    option("-p", "--port", help = "The port to run the web application on").int().default(8080)
 
   override fun run() {
-    val plugin by lazy {
-      listOfNotNull(script?.let(Script::evaluate), schema?.let(Schema::init)?.let(::Validator))
-        .chain()
-    }
     if (debug) logger("io.github.cfraser.graphguard").level = Level.DEBUG
-    val output =
-      when (val output = output) {
-        null -> {
-          plugin
-        }
-        is Inspect -> {
-          logger(Logger.ROOT_LOGGER_NAME).detachAppender("STDOUT")
-          printBanner()
-          plugin then output
-        }
-        is Web -> {
-          output.server.start()
+    Store(storePath, messagesLimit, violationsLimit, queriesLimit).use { store ->
+      Web(
+          port,
+          schema,
+          graph,
+          verify,
+          store,
+        )
+        .use { web ->
+          web.server.start()
           printBanner()
           terminal.println(
             System.lineSeparator() +
               "Running web application: " +
-              "http://localhost:${output.port}"
+              "http://localhost:${web.port}"
                 .styled(TextColors.brightCyan, TextStyles.underline.style) +
               System.lineSeparator()
           )
-          Web.PluginLoader.run {
+          val scripts = Scripts.apply {
             script?.also { script -> runBlocking(Dispatchers.IO) { load(script) } }
-            schema?.let(Schema::init)?.let(::Validator)?.let { plugin -> this then plugin } ?: this
-          } then output
+          }
+          val validator = schema?.let(Schema::init)?.let(::Validator) ?: plugin {}
+          val plugin = scripts then validator then web
+          Server(URI(graph), plugin, address).use { server ->
+            server.start()
+            Thread.currentThread().join()
+          }
         }
-      }
-    Server(URI(graph), output, address).use { server ->
-      server.start()
-      Thread.currentThread().join()
     }
   }
 
   override fun help(context: Context) = "Neo4j schema and query validation"
-
-  /** [Command] output options. */
-  sealed interface Output
 
   /** An [OptionGroup] for the [io.github.cfraser.graphguard.verify.Verifier]. */
   class VerifyOptions : OptionGroup("Verifier options") {
@@ -183,12 +183,19 @@ internal class Command : CliktCommand(name = "graph-guard") {
       option("--password", help = "Neo4j password for the verifier").required()
 
     val interval: Duration by
-      option("--interval", help = "How often to verify Neo4j (e.g. 1m, 1h)")
+      option("--interval", help = "How often to verify Neo4j")
         .convert { interval -> Duration.parse(interval) }
         .required()
   }
 
+  /** An [Int] option, at least `1`, defaulting to [default]. */
+  private fun limitOption(name: String, help: String, default: Int) =
+    option(name, help = help).int().restrictTo(min = 1).default(default)
+
   private companion object {
+
+    /** The [Terminal] to use to display styled text/widgets in the console. */
+    val terminal by lazy { Terminal().apply(Terminal::updateSize) }
 
     /** Get the [Logger] with the [name] or throw an [IllegalStateException]. */
     fun logger(name: String): Logger =
@@ -211,15 +218,9 @@ internal class Command : CliktCommand(name = "graph-guard") {
           .styled(TextColors.brightBlue)
       )
     }
+
+    /** Style `this` [String]. */
+    fun String.styled(style: TextStyle, vararg styles: TextStyle): String =
+      styles.fold(style, TextStyle::plus)(this)
   }
 }
-
-/** The [Terminal] to use to display styled text/widgets in the console. */
-internal val terminal by lazy { Terminal().apply(Terminal::updateSize) }
-
-/** Style `this` [String]. */
-internal fun String.styled(style: TextStyle, vararg styles: TextStyle): String =
-  styles.fold(style, TextStyle::plus)(this)
-
-/** Chain the [Collection] of [Server.Plugin] with [Server.Plugin.then]. */
-internal fun Collection<Server.Plugin>.chain(): Server.Plugin = fold(plugin {}, Server.Plugin::then)

@@ -1,0 +1,60 @@
+CREATE TABLE messages (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  json TEXT NOT NULL,
+  createdAt INTEGER NOT NULL
+);
+
+CREATE TABLE violations (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL,
+  json TEXT NOT NULL,
+  lastSeenAt INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX violations_key_idx ON violations(key);
+
+CREATE TABLE queries (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  queryId INTEGER NOT NULL,
+  json TEXT NOT NULL,
+  createdAt INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX queries_queryId_idx ON queries(queryId);
+
+insertMessage:
+INSERT INTO messages(json, createdAt) VALUES (?, ?);
+
+trimMessages:
+DELETE FROM messages
+WHERE id < (SELECT id FROM messages ORDER BY id DESC LIMIT 1 OFFSET :limit - 1);
+
+recentMessages:
+SELECT json FROM messages ORDER BY id DESC;
+
+upsertViolation:
+INSERT INTO violations(key, json, lastSeenAt) VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET json = excluded.json, lastSeenAt = excluded.lastSeenAt;
+
+trimViolations:
+DELETE FROM violations
+WHERE id NOT IN (SELECT id FROM violations ORDER BY lastSeenAt DESC LIMIT :limit);
+
+recentViolations:
+SELECT json FROM violations ORDER BY lastSeenAt DESC;
+
+insertQuery:
+INSERT INTO queries(queryId, json, createdAt) VALUES (?, ?, ?);
+
+maxQueryId:
+SELECT IFNULL(MAX(queryId), 0) FROM queries;
+
+completeQuery:
+UPDATE queries SET json = ? WHERE queryId = ?;
+
+trimQueries:
+DELETE FROM queries
+WHERE id < (SELECT id FROM queries ORDER BY id DESC LIMIT 1 OFFSET :limit - 1);
+
+recentQueries:
+SELECT json FROM queries ORDER BY id DESC;

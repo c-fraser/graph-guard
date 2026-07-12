@@ -25,7 +25,7 @@ services:
     command:
       - '--graph'
       - 'bolt://neo4j:7687'
-      - '--web'
+      - '--port'
       - '8080'
       - '--schema'
       - '/app/schema.gg'

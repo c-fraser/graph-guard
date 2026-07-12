@@ -22,6 +22,7 @@ plugins {
   alias(libs.plugins.shadow)
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.badass.runtime)
+  alias(libs.plugins.sqldelight)
 }
 
 application { mainClass.set("io.github.cfraser.graphguard.app.Main") }
@@ -51,6 +52,8 @@ dependencies {
   implementation(libs.ktor.server.cors)
   implementation(libs.ktor.server.websockets)
   implementation(libs.logback.classic)
+  implementation(libs.sqldelight.coroutines)
+  implementation(libs.sqldelight.driver)
   runtimeOnly(libs.logback.encoder)
 
   testImplementation(libs.kotest.assertions)
@@ -64,6 +67,16 @@ buildConfig {
     "${project.group}.${project.name}".reversed().replaceFirst("-", ".").reversed().replace("-", "")
   )
   buildConfigField(String::class.simpleName!!, "VERSION", "\"${project.version}\"")
+}
+
+sqldelight {
+  databases {
+    create("Database") {
+      packageName.set("io.github.cfraser.graphguard.app.db")
+      dialect(libs.sqldelight.dialect)
+      module(libs.sqldelight.json)
+    }
+  }
 }
 
 tasks {

@@ -5,6 +5,7 @@ import Browser.Navigation as Nav
 import Http
 import Model exposing (..)
 import Ports
+import Set
 import Task
 import Time
 import Update
@@ -35,6 +36,9 @@ init _ url key =
             , page = page
             , messages = []
             , violations = []
+            , queries = []
+            , expandedQueryInfo = Set.empty
+            , expandedQueryWarning = Set.empty
             , schema = Nothing
             , plugin = ""
             , pluginLoading = True

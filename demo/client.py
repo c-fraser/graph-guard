@@ -338,6 +338,13 @@ def main(
 
             run_query(
                 session,
+                "MATCH (p:Person), (m:Movie) RETURN p.name, m.title LIMIT 5",
+                "Cartesian product warning (two disconnected patterns, no relationship between "
+                "them; view the status/info in the web app's Query Log)",
+            )
+
+            run_query(
+                session,
                 """MATCH (n)
                    WHERE n.name = 'Tom Hanks'
                    RETURN n""",

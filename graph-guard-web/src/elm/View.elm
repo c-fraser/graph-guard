@@ -9,6 +9,7 @@ import Html.Styled.Attributes exposing (alt, attribute, class, css, href, rel, s
 import Html.Styled.Events exposing (onClick)
 import Json.Encode as JE
 import Model exposing (..)
+import Set exposing (Set)
 import Tailwind.Theme as Theme
 import Tailwind.Utilities as Tw
 import Time
@@ -199,7 +200,7 @@ pageContent model =
             messageStreamPage model.messages
 
         QueryLog ->
-            queryLogPage model.messages
+            queryLogPage model.expandedQueryInfo model.expandedQueryWarning model.queries
 
         Violations ->
             violationsPage model.violations model.nextVerifyAt model.now
@@ -420,95 +421,8 @@ messageFlow message =
             [ guardIcon, arrow "left", dbIcon, addr ]
 
 
-type alias QueryEntry =
-    { session : String
-    , cypher : String
-    , parameters : List ( String, JE.Value )
-    , response : Maybe BoltMsg
-    , clientAddress : String
-    }
-
-
-getQueries : List BoltMessage -> List QueryEntry
-getQueries messages =
-    let
-        -- messages list is newest-first; reverse to process in arrival order
-        inOrder =
-            List.reverse messages
-
-        grouped =
-            List.foldl
-                (\msg acc ->
-                    case List.filter (\( s, _ ) -> s == msg.session) acc of
-                        [] ->
-                            acc ++ [ ( msg.session, [ msg ] ) ]
-
-                        _ ->
-                            List.map
-                                (\( s, ms ) ->
-                                    if s == msg.session then
-                                        ( s, ms ++ [ msg ] )
-
-                                    else
-                                        ( s, ms )
-                                )
-                                acc
-                )
-                []
-                inOrder
-    in
-    List.concatMap (extractSessionQueries << Tuple.second) grouped
-
-
-extractSessionQueries : List BoltMessage -> List QueryEntry
-extractSessionQueries sessionMsgs =
-    List.indexedMap
-        (\idx msg ->
-            case ( msg.direction, msg.bolt ) of
-                ( ReceivedFromClient, Run r ) ->
-                    let
-                        response =
-                            List.drop (idx + 1) sessionMsgs
-                                |> List.foldl
-                                    (\m acc ->
-                                        case acc of
-                                            Just _ ->
-                                                acc
-
-                                            Nothing ->
-                                                case ( m.direction, m.bolt ) of
-                                                    ( SentToClient, Success _ ) ->
-                                                        Just m.bolt
-
-                                                    ( SentToClient, Failure _ ) ->
-                                                        Just m.bolt
-
-                                                    _ ->
-                                                        Nothing
-                                    )
-                                    Nothing
-                    in
-                    Just
-                        { session = msg.session
-                        , cypher = r.query
-                        , parameters = Dict.toList r.parameters
-                        , response = response
-                        , clientAddress = msg.address
-                        }
-
-                _ ->
-                    Nothing
-        )
-        sessionMsgs
-        |> List.filterMap identity
-
-
-queryLogPage : List BoltMessage -> Html msg
-queryLogPage messages =
-    let
-        queries =
-            getQueries messages
-    in
+queryLogPage : Set Int -> Set Int -> List QueryEntry -> Html Msg
+queryLogPage expandedInfo expandedWarning queries =
     flowContainer
         [ pageHeader "Query Log" Nothing Nothing
         , flowList
@@ -516,13 +430,62 @@ queryLogPage messages =
                 [ waitingEmptyState "No queries intercepted yet..." ]
 
              else
-                List.map queryLogCard queries
+                List.map (queryLogCard expandedInfo expandedWarning) queries
             )
         ]
 
 
-queryLogCard : QueryEntry -> Html msg
-queryLogCard query =
+{-| A small, fixed-size icon toggle button used for the "Result Info"/"Notification" affordances.
+-}
+queryIconButton : Bool -> Theme.Color -> String -> String -> msg -> Html msg
+queryIconButton isOpen color tooltip iconClass toggleMsg =
+    button
+        [ css
+            [ Tw.flex_shrink_0
+            , Tw.border_none
+            , Tw.cursor_pointer
+            , Tw.rounded
+            , Tw.w_8
+            , Tw.h_8
+            , Tw.inline_flex
+            , Tw.items_center
+            , Tw.justify_center
+            , Tw.text_base
+            , Tw.transition_all
+            , Tw.duration_200
+            , Tw.bg_color
+                (if isOpen then
+                    color
+
+                 else
+                    Theme.transparent
+                )
+            , Tw.bg_opacity_20
+            , Tw.text_color color
+            , Css.hover [ Tw.bg_color color, Tw.bg_opacity_25 ]
+            ]
+        , attribute "title" tooltip
+        , onClick toggleMsg
+        ]
+        [ i [ class iconClass ] [] ]
+
+
+notificationBlock : Notification -> Html msg
+notificationBlock notification =
+    div [ css [ Tw.text_xs, Tw.text_color Theme.gray_200 ] ]
+        (case notification.title of
+            Just title_ ->
+                [ div [ css [ Tw.font_semibold, Tw.text_color Theme.amber_300, Tw.mb_1 ] ] [ text title_ ]
+                , div [] [ text notification.description ]
+                ]
+
+            Nothing ->
+                [ text notification.description ]
+        )
+
+
+queryLogCard : Set Int -> Set Int -> QueryEntry -> Html Msg
+queryLogCard expandedInfo expandedWarning query =
     let
         ( statusColor, statusIcon, leftBorderColor ) =
             case query.response of
@@ -534,6 +497,23 @@ queryLogCard query =
 
                 _ ->
                     ( Theme.gray_400, "fas fa-clock", Theme.gray_400 )
+
+        resultMetadata =
+            case query.response of
+                Just (Success s) ->
+                    s.metadata
+
+                _ ->
+                    Dict.empty
+
+        queryNotifications =
+            query.notifications
+
+        isInfoOpen =
+            Set.member query.id expandedInfo
+
+        isWarningOpen =
+            Set.member query.id expandedWarning
     in
     div
         [ css
@@ -575,21 +555,83 @@ queryLogCard query =
                 ]
             ]
         , div [ css [ Tw.p_4 ] ]
-            [ pre
-                [ css
-                    [ Tw.m_0
-                    , Tw.p_3
-                    , Tw.bg_color Theme.gray_800
-                    , Tw.rounded
-                    , Tw.font_mono
-                    , Tw.text_sm
-                    , Tw.text_color Theme.gray_200
-                    , Tw.overflow_x_auto
-                    , Tw.break_words
-                    , Tw.leading_relaxed
+            [ div [ css [ Tw.flex, Tw.items_center, Tw.gap_2 ] ]
+                [ pre
+                    [ css
+                        [ Tw.m_0
+                        , Tw.p_3
+                        , Tw.bg_color Theme.gray_800
+                        , Tw.rounded
+                        , Tw.font_mono
+                        , Tw.text_sm
+                        , Tw.text_color Theme.gray_200
+                        , Tw.overflow_x_auto
+                        , Tw.break_words
+                        , Tw.leading_relaxed
+                        , Tw.flex_1
+                        , Tw.min_w_0
+                        ]
                     ]
+                    [ code [] [ text query.cypher ] ]
+                , if List.isEmpty queryNotifications then
+                    text ""
+
+                  else
+                    queryIconButton
+                        isWarningOpen
+                        Theme.amber_400
+                        "Notification"
+                        "fas fa-triangle-exclamation"
+                        (ToggleQueryWarning query.id)
+                , if Dict.isEmpty resultMetadata then
+                    text ""
+
+                  else
+                    queryIconButton isInfoOpen Theme.blue_400 "Result Info" "fas fa-circle-info" (ToggleQueryInfo query.id)
                 ]
-                [ code [] [ text query.cypher ] ]
+            , if isWarningOpen && not (List.isEmpty queryNotifications) then
+                div
+                    [ css
+                        [ Tw.mt_2
+                        , Tw.p_3
+                        , Tw.bg_color Theme.amber_400
+                        , Tw.bg_opacity_10
+                        , Tw.border
+                        , Tw.border_color Theme.amber_400
+                        , Tw.border_opacity_30
+                        , Tw.rounded
+                        , Tw.flex
+                        , Tw.flex_col
+                        , Tw.gap_2
+                        ]
+                    ]
+                    (List.map notificationBlock queryNotifications)
+
+              else
+                text ""
+            , if isInfoOpen && not (Dict.isEmpty resultMetadata) then
+                pre
+                    [ css
+                        [ Tw.m_0
+                        , Tw.mt_2
+                        , Tw.p_3
+                        , Tw.bg_color Theme.gray_800
+                        , Tw.rounded
+                        , Tw.font_mono
+                        , Tw.text_xs
+                        , Tw.text_color Theme.gray_400
+                        , Tw.overflow_x_auto
+                        ]
+                    ]
+                    [ text
+                        (Dict.toList resultMetadata
+                            |> List.map (\( k, v ) -> k ++ ": " ++ JE.encode 0 v)
+                            |> String.join "\n"
+                        )
+                    ]
+
+              else
+                text ""
             , case query.response of
                 Just (Failure f) ->
                     let
@@ -651,7 +693,7 @@ queryLogCard query =
 
                 _ ->
                     text ""
-            , if List.isEmpty query.parameters then
+            , if Dict.isEmpty query.parameters then
                 text ""
 
               else
@@ -690,7 +732,7 @@ queryLogCard query =
                             ]
                         ]
                         [ text
-                            (query.parameters
+                            (Dict.toList query.parameters
                                 |> List.map (\( k, v ) -> k ++ ": " ++ JE.encode 0 v)
                                 |> String.join "\n"
                             )
@@ -700,7 +742,7 @@ queryLogCard query =
         ]
 
 
-violationsPage : List TimestampedViolation -> Maybe Int -> Time.Posix -> Html Msg
+violationsPage : List Violation -> Maybe Int -> Time.Posix -> Html Msg
 violationsPage violations nextVerifyAt now =
     flowContainer
         [ pageHeader "Schema Violations"
@@ -765,14 +807,11 @@ nextVerifyDisplay nextVerifyAt now =
                 [ text label ]
 
 
-violationCard : Time.Posix -> TimestampedViolation -> Html Msg
-violationCard now tv =
+violationCard : Time.Posix -> Violation -> Html Msg
+violationCard now v =
     let
-        v =
-            tv.violation
-
         diffSeconds =
-            (Time.posixToMillis now - Time.posixToMillis tv.lastSeen) // 1000
+            (Time.posixToMillis now - Time.posixToMillis v.lastSeenAt) // 1000
 
         timeLabel =
             if diffSeconds < 60 then
@@ -783,28 +822,6 @@ violationCard now tv =
 
             else
                 String.fromInt (diffSeconds // 3600) ++ " hours ago"
-
-        quotedLabel =
-            v.name |> Maybe.map (\n -> "`" ++ String.replace "`" "``" n ++ "`")
-
-        matchQuery =
-            v.elementId
-                |> Maybe.map
-                    (\id ->
-                        if v.isNode then
-                            let
-                                label =
-                                    quotedLabel |> Maybe.map (\l -> ":" ++ l) |> Maybe.withDefault ""
-                            in
-                            "MATCH (n" ++ label ++ ") WHERE elementId(n) = '" ++ id ++ "' RETURN n"
-
-                        else
-                            let
-                                type_ =
-                                    quotedLabel |> Maybe.map (\l -> ":" ++ l) |> Maybe.withDefault ""
-                            in
-                            "MATCH ()-[r" ++ type_ ++ "]->() WHERE elementId(r) = '" ++ id ++ "' RETURN r"
-                    )
     in
     div
         [ css
@@ -837,7 +854,7 @@ violationCard now tv =
                         ([ i [ class "fas fa-fingerprint" ] []
                          , text (" Element ID: " ++ id)
                          ]
-                            ++ (case matchQuery of
+                            ++ (case v.matchQuery of
                                     Just q ->
                                         [ button
                                             [ css

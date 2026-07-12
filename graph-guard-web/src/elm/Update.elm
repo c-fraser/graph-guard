@@ -7,6 +7,7 @@ import Json.Decode as JD
 import Model exposing (..)
 import Ports
 import Process
+import Set
 import Task
 import Url
 
@@ -19,7 +20,14 @@ update msg model =
                 page =
                     pageFromFragment url.fragment
 
-                cmd =
+                destroyCmd =
+                    if model.page == Plugins || model.page == Schema then
+                        Ports.destroyEditors ()
+
+                    else
+                        Cmd.none
+
+                initCmd =
                     if page == Plugins then
                         if model.pluginLoading then
                             Cmd.none
@@ -30,13 +38,10 @@ update msg model =
                     else if page == Schema then
                         Maybe.withDefault Cmd.none (Maybe.map Ports.initSchemaView model.schema)
 
-                    else if model.page == Plugins || model.page == Schema then
-                        Ports.destroyEditors ()
-
                     else
                         Cmd.none
             in
-            ( { model | page = page }, cmd )
+            ( { model | page = page }, Cmd.batch [ destroyCmd, initCmd ] )
 
         LinkClicked req ->
             case req of
@@ -47,50 +52,18 @@ update msg model =
                     ( model, Nav.load href )
 
         NavigateTo page ->
-            let
-                fragment =
-                    pageFragment page
-
-                navigateCmd =
-                    Nav.pushUrl model.key ("#" ++ fragment)
-
-                extraCmd =
-                    if page == Plugins then
-                        if model.pluginLoading then
-                            Cmd.none
-
-                        else
-                            Ports.initEditor model.plugin
-
-                    else if page == Schema then
-                        Maybe.withDefault Cmd.none (Maybe.map Ports.initSchemaView model.schema)
-
-                    else if model.page == Plugins || model.page == Schema then
-                        Ports.destroyEditors ()
-
-                    else
-                        Cmd.none
-            in
-            ( { model | page = page }, Cmd.batch [ navigateCmd, extraCmd ] )
+            ( model, Nav.pushUrl model.key ("#" ++ pageFragment page) )
 
         WsReceived raw ->
             case JD.decodeString wsEventDecoder raw of
-                Ok (MessageEvent bm) ->
-                    ( { model | messages = (bm :: model.messages) |> List.take 2048 }, Cmd.none )
+                Ok (MessagesEvent ms) ->
+                    ( { model | messages = ms }, Cmd.none )
 
-                Ok (ViolationEvent v) ->
-                    let
-                        updated =
-                            case List.filter (\tv -> tv.violation == v) model.violations of
-                                _ :: _ ->
-                                    { violation = v, lastSeen = model.now }
-                                        :: List.filter (\tv -> tv.violation /= v) model.violations
+                Ok (ViolationsEvent vs) ->
+                    ( { model | violations = vs }, Cmd.none )
 
-                                [] ->
-                                    ({ violation = v, lastSeen = model.now } :: model.violations)
-                                        |> List.take 2048
-                    in
-                    ( { model | violations = updated }, Cmd.none )
+                Ok (QueriesEvent qs) ->
+                    ( { model | queries = qs }, Cmd.none )
 
                 Ok (NextVerifyEvent ms) ->
                     ( { model | nextVerifyAt = Just ms }, Cmd.none )
@@ -185,6 +158,21 @@ update msg model =
 
         Tick posix ->
             ( { model | now = posix }, Cmd.none )
+
+        ToggleQueryInfo id ->
+            ( { model | expandedQueryInfo = toggleMember id model.expandedQueryInfo }, Cmd.none )
+
+        ToggleQueryWarning id ->
+            ( { model | expandedQueryWarning = toggleMember id model.expandedQueryWarning }, Cmd.none )
+
+
+toggleMember : Int -> Set.Set Int -> Set.Set Int
+toggleMember id set =
+    if Set.member id set then
+        Set.remove id set
+
+    else
+        Set.insert id set
 
 
 httpErrorToString : Http.Error -> String

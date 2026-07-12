@@ -4,15 +4,17 @@ module Model exposing
     , Direction(..)
     , Model
     , Msg(..)
+    , Notification
     , Page(..)
+    , QueryEntry
     , SaveStatus(..)
-    , TimestampedViolation
     , Violation
     , WsEvent(..)
     , WsStatus(..)
     , boltMessageDecoder
     , pageFragment
     , pageFromFragment
+    , queryEntryDecoder
     , violationDecoder
     , wsEventDecoder
     )
@@ -23,6 +25,7 @@ import Dict exposing (Dict)
 import Http
 import Json.Decode as D
 import Json.Decode.Pipeline exposing (optional, required)
+import Set exposing (Set)
 import Time
 import Url exposing (Url)
 
@@ -45,7 +48,10 @@ type alias Model =
     { key : Nav.Key
     , page : Page
     , messages : List BoltMessage
-    , violations : List TimestampedViolation
+    , violations : List Violation
+    , queries : List QueryEntry
+    , expandedQueryInfo : Set Int
+    , expandedQueryWarning : Set Int
     , schema : Maybe String
     , plugin : String
     , pluginLoading : Bool
@@ -78,6 +84,8 @@ type Msg
     | EditorChanged String
     | CopyToClipboard String
     | Tick Time.Posix
+    | ToggleQueryInfo Int
+    | ToggleQueryWarning Int
 
 
 type Direction
@@ -107,18 +115,33 @@ type alias Violation =
     , elementId : Maybe String
     , name : Maybe String
     , isNode : Bool
+    , lastSeenAt : Time.Posix
+    , matchQuery : Maybe String
     }
 
 
-type alias TimestampedViolation =
-    { violation : Violation
-    , lastSeen : Time.Posix
+type alias QueryEntry =
+    { id : Int
+    , session : String
+    , cypher : String
+    , parameters : Dict String D.Value
+    , response : Maybe BoltMsg
+    , clientAddress : String
+    , notifications : List Notification
+    }
+
+
+type alias Notification =
+    { gqlStatus : String
+    , title : Maybe String
+    , description : String
     }
 
 
 type WsEvent
-    = MessageEvent BoltMessage
-    | ViolationEvent Violation
+    = MessagesEvent (List BoltMessage)
+    | ViolationsEvent (List Violation)
+    | QueriesEvent (List QueryEntry)
     | NextVerifyEvent Int
 
 
@@ -224,6 +247,28 @@ violationDecoder =
         |> optional "elementId" (D.nullable D.string) Nothing
         |> optional "name" (D.nullable D.string) Nothing
         |> optional "isNode" D.bool True
+        |> required "lastSeenAt" (D.map Time.millisToPosix D.int)
+        |> optional "matchQuery" (D.nullable D.string) Nothing
+
+
+queryEntryDecoder : D.Decoder QueryEntry
+queryEntryDecoder =
+    D.succeed QueryEntry
+        |> required "id" D.int
+        |> required "session" D.string
+        |> required "query" D.string
+        |> required "parameters" (D.dict D.value)
+        |> required "response" (D.nullable boltMsgDecoder)
+        |> required "address" D.string
+        |> optional "notifications" (D.list notificationDecoder) []
+
+
+notificationDecoder : D.Decoder Notification
+notificationDecoder =
+    D.map3 Notification
+        (D.field "gqlStatus" D.string)
+        (D.maybe (D.field "title" D.string))
+        (D.field "description" D.string)
 
 
 wsEventDecoder : D.Decoder WsEvent
@@ -232,13 +277,17 @@ wsEventDecoder =
         |> D.andThen
             (\t ->
                 case t of
-                    "message" ->
-                        D.field "data" boltMessageDecoder
-                            |> D.map MessageEvent
+                    "messages" ->
+                        D.field "data" (D.list boltMessageDecoder)
+                            |> D.map MessagesEvent
 
-                    "violation" ->
-                        D.field "data" violationDecoder
-                            |> D.map ViolationEvent
+                    "violations" ->
+                        D.field "data" (D.list violationDecoder)
+                            |> D.map ViolationsEvent
+
+                    "queries" ->
+                        D.field "data" (D.list queryEntryDecoder)
+                            |> D.map QueriesEvent
 
                     "nextVerify" ->
                         D.at [ "data", "epochMs" ] D.int
