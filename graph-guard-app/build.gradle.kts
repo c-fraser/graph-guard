@@ -85,14 +85,14 @@ tasks {
     testLogging { showStandardStreams = true }
   }
 
-  val shadowJar by getting(ShadowJar::class)
+  val shadowJar = named<ShadowJar>("shadowJar")
   distZip { mustRunAfter(shadowJar) }
   distTar { mustRunAfter(shadowJar) }
   startScripts { mustRunAfter(shadowJar, ":spotlessKotlin") }
   startShadowScripts { mustRunAfter(jar, ":spotlessKotlin") }
 
-  val setupWeb by
-    registering(Copy::class) {
+  val setupWeb =
+    register<Copy>("setupWeb") {
       val buildWeb = project(":graph-guard-web").tasks.named("buildElm")
       dependsOn(buildWeb)
       from(buildWeb.map { it.outputs })

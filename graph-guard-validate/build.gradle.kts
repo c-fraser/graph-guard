@@ -39,21 +39,22 @@ dependencies {
 }
 
 tasks {
-  val modifyGrammarSource by registering {
-    mustRunAfter(withType<AntlrTask>())
-    doLast {
-      fileTree(generateGrammarSource.get().outputDirectory) { include("*.java") }
-        .forEach { file ->
-          file.writeText(
-            file
-              .readText()
-              // reduce visibility of generated types
-              .replace("public class", "class")
-              .replace("public interface", "interface")
-          )
-        }
+  val modifyGrammarSource =
+    register("modifyGrammarSource") {
+      mustRunAfter(withType<AntlrTask>())
+      doLast {
+        fileTree(generateGrammarSource.get().outputDirectory) { include("*.java") }
+          .forEach { file ->
+            file.writeText(
+              file
+                .readText()
+                // reduce visibility of generated types
+                .replace("public class", "class")
+                .replace("public interface", "interface")
+            )
+          }
+      }
     }
-  }
 
   generateGrammarSource {
     finalizedBy(modifyGrammarSource)
@@ -61,9 +62,13 @@ tasks {
   }
 
   withType<KotlinCompile> { dependsOn(withType<AntlrTask>()) }
+  withType<JavaCompile> { mustRunAfter(modifyGrammarSource) }
 
   withType<Jar> { duplicatesStrategy = DuplicatesStrategy.EXCLUDE }
-  named("sourcesJar") { dependsOn(withType<AntlrTask>()) }
+  named("sourcesJar") {
+    dependsOn(withType<AntlrTask>())
+    mustRunAfter(modifyGrammarSource)
+  }
 
   withType<DokkaTask> { mustRunAfter(withType<AntlrTask>()) }
   withType<DokkaTaskPartial> { mustRunAfter(withType<AntlrTask>()) }

@@ -26,8 +26,8 @@ node {
 }
 
 tasks {
-  val copyLogos by
-    registering(Copy::class) {
+  val copyLogos =
+    register<Copy>("copyLogos") {
       from(
         rootDir.resolve("docs/favicon.ico"),
         rootDir.resolve("docs/graph-guard.png"),
@@ -36,50 +36,49 @@ tasks {
       into(projectDir.resolve("src/public"))
     }
 
-  val downloadAssets by registering {
-    val fontAwesomeUrl = "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2"
-    val fontAwesomeCss = projectDir.resolve("src/public/font-awesome.min.css")
-    val fontAwesomeFontsDir = projectDir.resolve("src/public/webfonts").also(File::mkdirs)
+  val downloadAssets =
+    register("downloadAssets") {
+      val fontAwesomeUrl = "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2"
+      val fontAwesomeCss = projectDir.resolve("src/public/font-awesome.min.css")
+      val fontAwesomeFontsDir = projectDir.resolve("src/public/webfonts").also(File::mkdirs)
 
-    outputs.files(fontAwesomeCss)
-    outputs.dir(fontAwesomeFontsDir)
+      outputs.files(fontAwesomeCss)
+      outputs.dir(fontAwesomeFontsDir)
 
-    doLast {
-      buildList {
-          this += "$fontAwesomeUrl/css/all.min.css" to fontAwesomeCss
-          listOf(
-              "fa-solid-900.woff2",
-              "fa-solid-900.ttf",
-              "fa-regular-400.woff2",
-              "fa-regular-400.ttf",
-              "fa-brands-400.woff2",
-              "fa-brands-400.ttf",
-            )
-            .forEach { font ->
-              this += "$fontAwesomeUrl/webfonts/$font" to fontAwesomeFontsDir.resolve(font)
-            }
-        }
-        .forEach { (url, file) ->
-          uri(url).toURL().openStream().use { input ->
-            file.outputStream().use { output -> input.copyTo(output) }
+      doLast {
+        buildList {
+            this += "$fontAwesomeUrl/css/all.min.css" to fontAwesomeCss
+            listOf(
+                "fa-solid-900.woff2",
+                "fa-solid-900.ttf",
+                "fa-regular-400.woff2",
+                "fa-regular-400.ttf",
+                "fa-brands-400.woff2",
+                "fa-brands-400.ttf",
+              )
+              .forEach { font ->
+                this += "$fontAwesomeUrl/webfonts/$font" to fontAwesomeFontsDir.resolve(font)
+              }
           }
-        }
+          .forEach { (url, file) ->
+            uri(url).toURL().openStream().use { input ->
+              file.outputStream().use { output -> input.copyTo(output) }
+            }
+          }
+      }
     }
+
+  register<NpmTask>("generateTailwind") {
+    dependsOn(npmInstall)
+    args = listOf("run", "generate")
+    inputs.file("elm.json")
+    inputs.file("package.json")
+    inputs.file("tailwind.config.cjs")
+    outputs.dir(projectDir.resolve("src/elm/Tailwind"))
   }
 
-  @Suppress("unused")
-  val generateTailwind by
-    registering(NpmTask::class) {
-      dependsOn(npmInstall)
-      args = listOf("run", "generate")
-      inputs.file("elm.json")
-      inputs.file("package.json")
-      inputs.file("tailwind.config.cjs")
-      outputs.dir(projectDir.resolve("src/elm/Tailwind"))
-    }
-
-  val buildElm by
-    registering(NpmTask::class) {
+  val buildElm =
+    register<NpmTask>("buildElm") {
       dependsOn(npmInstall, copyLogos, downloadAssets)
       args = listOf("run", "build")
       inputs.dir("src")

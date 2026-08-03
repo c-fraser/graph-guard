@@ -109,11 +109,9 @@ subprojects project@{
   }
 
   plugins.withType<DokkaPlugin> {
-    @Suppress("unused")
-    val dokkaHtmlPartial by
-      tasks.getting(DokkaTaskPartial::class) {
-        outputDirectory.set(layout.buildDirectory.dir("docs/partial"))
-      }
+    tasks.named<DokkaTaskPartial>("dokkaHtmlPartial") {
+      outputDirectory.set(layout.buildDirectory.dir("docs/partial"))
+    }
     tasks.withType<DokkaTaskPartial> {
       pluginConfiguration<DokkaBase, DokkaBaseConfiguration> {
         footerMessage = "Copyright &copy; 2023 c-fraser"
@@ -123,9 +121,9 @@ subprojects project@{
 
   plugins.withType<MavenPublishPlugin> {
     configure<PublishingExtension> {
-      val javadocJar by
-        this@project.tasks.registering(Jar::class) {
-          val dokkaJavadoc by this@project.tasks.getting(DokkaTask::class)
+      val javadocJar =
+        this@project.tasks.register<Jar>("javadocJar") {
+          val dokkaJavadoc = this@project.tasks.named<DokkaTask>("dokkaJavadoc").get()
           dependsOn(dokkaJavadoc)
           archiveClassifier.set("javadoc")
           from(dokkaJavadoc.outputDirectory.get())
@@ -376,48 +374,49 @@ tasks {
     }
   }
 
-  val dokkaHtmlMultiModule by getting(DokkaMultiModuleTask::class)
+  val dokkaHtmlMultiModule = named<DokkaMultiModuleTask>("dokkaHtmlMultiModule")
 
-  val setupDocs by registering {
-    dependsOn(dokkaHtmlMultiModule)
-    doLast {
-      copy {
-        from(dokkaHtmlMultiModule.outputDirectory)
-        into(layout.projectDirectory.dir("docs/api"))
+  val setupDocs =
+    register("setupDocs") {
+      dependsOn(dokkaHtmlMultiModule)
+      doLast {
+        copy {
+          from(dokkaHtmlMultiModule.get().outputDirectory)
+          into(layout.projectDirectory.dir("docs/api"))
+        }
+        val docs = rootDir.resolve("docs/index.md")
+        rootDir.resolve("README.md").copyTo(docs, overwrite = true)
+        docs.writeText(
+          docs
+            .readText()
+            // unqualify docs references
+            .replace(Regex("\\(docs/.*\\)")) { it.value.replace("docs/", "") }
+            .replace(Regex("src=\"docs/")) { "src=\"" }
+            // remove inline TOC
+            .replace(
+              Regex("<!--- TOC -->[\\s\\S]*<!--- END -->[\\n|\\r|\\n\\r]", RegexOption.MULTILINE),
+              "",
+            )
+        )
       }
-      val docs = rootDir.resolve("docs/index.md")
-      rootDir.resolve("README.md").copyTo(docs, overwrite = true)
-      docs.writeText(
-        docs
-          .readText()
-          // unqualify docs references
-          .replace(Regex("\\(docs/.*\\)")) { it.value.replace("docs/", "") }
-          .replace(Regex("src=\"docs/")) { "src=\"" }
-          // remove inline TOC
-          .replace(
-            Regex("<!--- TOC -->[\\s\\S]*<!--- END -->[\\n|\\r|\\n\\r]", RegexOption.MULTILINE),
-            "",
-          )
-      )
     }
-  }
 
   val demoScript = rootDir.resolve("demo/client.py").toPath()
 
-  val ruffCheck by
-    registering(Exec::class) { commandLine("uvx", "ruff", "check", "--fix", demoScript) }
+  val ruffCheck =
+    register<Exec>("ruffCheck") { commandLine("uvx", "ruff", "check", "--fix", demoScript) }
 
-  val ruffFormat by registering(Exec::class) { commandLine("uvx", "ruff", "format", demoScript) }
+  val ruffFormat = register<Exec>("ruffFormat") { commandLine("uvx", "ruff", "format", demoScript) }
 
-  val spotlessPython by registering { dependsOn(ruffCheck, ruffFormat) }
+  val spotlessPython = register("spotlessPython") { dependsOn(ruffCheck, ruffFormat) }
 
   spotlessApply {
     finalizedBy(spotlessPython)
     mustRunAfter(setupDocs)
   }
 
-  val spotlessKotlin by
-    getting(SpotlessTask::class) {
+  val spotlessKotlin =
+    named<SpotlessTask>("spotlessKotlin") {
       mustRunAfter(
         *rootProject.allprojects
           .flatMap {
@@ -429,39 +428,41 @@ tasks {
           .toTypedArray()
       )
     }
-  val spotlessKotlinGradle by getting(SpotlessTask::class) { mustRunAfter(spotlessKotlin) }
-  val spotlessJava by getting(SpotlessTask::class) { mustRunAfter(spotlessKotlinGradle) }
-  val spotlessAntlr4 by getting(SpotlessTask::class) { mustRunAfter(spotlessJava) }
-  val spotlessPrettier by getting(SpotlessTask::class) { mustRunAfter(spotlessAntlr4) }
-  val spotlessJavascript by getting(SpotlessTask::class) { mustRunAfter(spotlessPrettier) }
+  val spotlessKotlinGradle =
+    named<SpotlessTask>("spotlessKotlinGradle") { mustRunAfter(spotlessKotlin) }
+  val spotlessJava = named<SpotlessTask>("spotlessJava") { mustRunAfter(spotlessKotlinGradle) }
+  val spotlessAntlr4 = named<SpotlessTask>("spotlessAntlr4") { mustRunAfter(spotlessJava) }
+  val spotlessPrettier = named<SpotlessTask>("spotlessPrettier") { mustRunAfter(spotlessAntlr4) }
+  val spotlessJavascript =
+    named<SpotlessTask>("spotlessJavascript") { mustRunAfter(spotlessPrettier) }
 
-  @Suppress("unused")
-  val spotlessElm by getting(SpotlessTask::class) { mustRunAfter(spotlessJavascript) }
+  named<SpotlessTask>("spotlessElm") { mustRunAfter(spotlessJavascript) }
 
-  val releaseApp by registering {
-    // `:graph-guard-app:runtimeZip` is deliberately excluded here. During task invocation, the
-    // `badass-runtime` plugin globally rewrites every `CreateStartScripts` task in the project,
-    // which corrupts the `shadow` distribution's launch script
-    dependsOn(
-      ":graph-guard-app:shadowDistTar",
-      ":graph-guard-app:shadowDistZip",
-      ":graph-guard-app:jibBuildTar",
-    )
-    doLast {
-      arrayOf(appTar, appZip).forEach { dist ->
+  val releaseApp =
+    register("releaseApp") {
+      // `:graph-guard-app:runtimeZip` is deliberately excluded here. During task invocation, the
+      // `badass-runtime` plugin globally rewrites every `CreateStartScripts` task in the project,
+      // which corrupts the `shadow` distribution's launch script
+      dependsOn(
+        ":graph-guard-app:shadowDistTar",
+        ":graph-guard-app:shadowDistZip",
+        ":graph-guard-app:jibBuildTar",
+      )
+      doLast {
+        arrayOf(appTar, appZip).forEach { dist ->
+          app.layout.buildDirectory
+            .file("distributions/${app.name}-shadow-$version.${dist.get().asFile.extension}")
+            .map(RegularFile::getAsFile)
+            .get()
+            .copyTo(dist.map(RegularFile::getAsFile).get())
+        }
         app.layout.buildDirectory
-          .file("distributions/${app.name}-shadow-$version.${dist.get().asFile.extension}")
+          .file("jib-image.tar")
           .map(RegularFile::getAsFile)
           .get()
-          .copyTo(dist.map(RegularFile::getAsFile).get())
+          .copyTo(appImage.map(RegularFile::getAsFile).get())
       }
-      app.layout.buildDirectory
-        .file("jib-image.tar")
-        .map(RegularFile::getAsFile)
-        .get()
-        .copyTo(appImage.map(RegularFile::getAsFile).get())
     }
-  }
 
   withType<JReleaserFullReleaseTask> { dependsOn(releaseApp) }
 }

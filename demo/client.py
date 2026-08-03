@@ -22,8 +22,9 @@ Usage examples:
 import argparse
 import sys
 import time
-from neo4j import Driver, GraphDatabase, Session
 from typing import Any
+
+from neo4j import Driver, GraphDatabase, Session
 
 
 def wait_for_service(driver: Driver, max_retries: int = 5, delay: int = 5) -> bool:
@@ -34,7 +35,7 @@ def wait_for_service(driver: Driver, max_retries: int = 5, delay: int = 5) -> bo
             driver.verify_connectivity()
             print("[OK] graph-guard service is ready")
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - retry on any connectivity failure
             if i < max_retries - 1:
                 print(
                     f"  Attempt {i + 1}/{max_retries}: Service not ready yet, "
@@ -80,7 +81,7 @@ def run_query(
         if len(records) > 3:
             print(f"    ... and {len(records) - 3} more")
         return True
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report any query failure and continue
         print(f"  [FAIL] {e}")
         return False
 
@@ -535,7 +536,7 @@ def main(
         print("[OK] Completed tests!")
 
         return 0
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - top-level safety net for the demo run
         print(f"\n[FAIL] Error: {e}")
         import traceback
 
