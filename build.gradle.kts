@@ -62,7 +62,7 @@ apply<KnitPlugin>()
 
 allprojects {
   group = "io.github.c-fraser"
-  version = "1.5.1"
+  version = "1.5.2"
 
   repositories { mavenCentral() }
 }
