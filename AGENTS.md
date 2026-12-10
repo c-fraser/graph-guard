@@ -16,6 +16,11 @@ Multi-module Gradle project.
 | `graph-guard-verify`   | Verifies stored graph data against a `Schema` (nodes, relationships, cardinality): `Verifier` |
 | `graph-guard-web`      | Elm + Vite frontend; communicates with the server via HTTP (`/api/*`) and WebSocket (`/ws`)   |
 
+## Development Environment
+
+`flake.nix` provides a dev shell (JDK 21, Node, Python with mkdocs-material, uv, asciinema, agg):
+`nix develop`. Docker comes from the host.
+
 ## Build Commands
 
 - `./gradlew test` - run all tests
